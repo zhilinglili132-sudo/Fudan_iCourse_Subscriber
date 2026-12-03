@@ -30,7 +30,7 @@ from email.mime.base import MIMEBase
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formataddr
+from email.utils import formataddr, formatdate, make_msgid
 from html import escape
 
 # Allow importing from the project root when run as `python scripts/export_course.py`
@@ -118,6 +118,8 @@ def _send_html_email(subject: str, html: str, plain: str,
     msg["Subject"] = subject
     msg["From"] = formataddr(("iCourse Subscriber", config.SMTP_EMAIL))
     msg["To"] = config.RECEIVER_EMAIL
+    msg["Date"] = formatdate(localtime=False)
+    msg["Message-ID"] = make_msgid(domain=config.SMTP_EMAIL.rsplit("@", 1)[-1])
 
     msg_alt = MIMEMultipart("alternative")
     msg_alt.attach(MIMEText(plain, "plain", "utf-8"))
@@ -147,6 +149,8 @@ def _send_pdf_email(subject: str,
     msg["Subject"] = subject
     msg["From"] = formataddr(("iCourse Subscriber", config.SMTP_EMAIL))
     msg["To"] = config.RECEIVER_EMAIL
+    msg["Date"] = formatdate(localtime=False)
+    msg["Message-ID"] = make_msgid(domain=config.SMTP_EMAIL.rsplit("@", 1)[-1])
 
     for pdf_bytes, filename in attachments:
         part = MIMEBase("application", "pdf", name=filename)
@@ -168,6 +172,8 @@ def _send_md_email(subject: str, md_content: list[tuple[bytes, str]]) -> None:
     msg["Subject"] = subject
     msg["From"] = formataddr(("iCourse Subscriber", config.SMTP_EMAIL))
     msg["To"] = config.RECEIVER_EMAIL
+    msg["Date"] = formatdate(localtime=False)
+    msg["Message-ID"] = make_msgid(domain=config.SMTP_EMAIL.rsplit("@", 1)[-1])
 
     for md_bytes, filename in md_content:
         part = MIMEBase("text", "markdown", name=filename)
