@@ -22,9 +22,12 @@ When multiple course IDs are given:
 """
 
 import argparse
+import base64
+import json
 import os
 import re
 import smtplib
+import subprocess
 import sys
 from datetime import date
 from email import encoders
@@ -34,6 +37,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate, make_msgid
 from html import escape
+from pathlib import Path
 
 # Allow importing from the project root when run as `python scripts/export_course.py`
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,14 +46,49 @@ from src.runtime import config
 from src.data.database import Database  # noqa: E402
 from src.api.emailer import _EMAIL_CSS, _PYGMENTS_CSS, _md_to_html  # noqa: E402
 
-# Override hardcoded pixel dimensions for PDF rendering.
-# WeasyPrint maps CSS px to physical size at 96 DPI, which makes the
-# pre-scaled latex images appear too small. This CSS lets the renderer
-# size them naturally based on the image's intrinsic dimensions instead.
+# PDF formulas are self-contained SVGs, sized relative to the surrounding text.
 _PDF_LATEX_CSS = (
     "img { max-width: 100% !important; height: auto !important; }\n"
+    ".pdf-math-block { text-align: center; margin: 14px 0; break-inside: avoid; }\n"
     'body { font-family: "Microsoft YaHei", sans-serif; }\n'
 )
+
+_PDF_MATH_CACHE: dict[tuple[str, bool], str] = {}
+
+
+def _render_pdf_math(formulas: list[tuple[str, bool]]) -> list[str]:
+    """Render unique formulas with local MathJax and embed the exact SVG bytes."""
+    missing = list(dict.fromkeys(pair for pair in formulas if pair not in _PDF_MATH_CACHE))
+    if missing:
+        renderer = Path(__file__).with_name("render_math.cjs")
+        try:
+            result = subprocess.run(
+                ["node", str(renderer)], input=json.dumps(missing),
+                capture_output=True, text=True, encoding="utf-8", timeout=120,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            details = getattr(error, "stderr", "") or str(error)
+            raise RuntimeError(
+                "PDF math rendering failed. Install Node.js and mathjax-full@3.2.2. "
+                + details
+            ) from error
+        images = json.loads(result.stdout)
+        if len(images) != len(missing):
+            raise RuntimeError("PDF math renderer returned an incomplete result")
+        for (source, is_block), image in zip(missing, images):
+            encoded = base64.b64encode(image["svg"].encode("utf-8")).decode("ascii")
+            width = float(image["width_em"])
+            depth = float(image["depth_em"])
+            tag = (
+                f'<img class="pdf-math" src="data:image/svg+xml;base64,{encoded}" '
+                f'alt="{escape(source, quote=True)}" '
+                f'style="width:{width:.4f}em;height:auto;vertical-align:-{depth:.4f}em;">'
+            )
+            if is_block:
+                tag = f'<div class="pdf-math-block">{tag}</div>'
+            _PDF_MATH_CACHE[(source, is_block)] = tag
+    return [_PDF_MATH_CACHE[pair] for pair in formulas]
 
 
 def _build_html(course_title: str, teacher: str, lectures: list[dict],
@@ -72,7 +111,10 @@ def _build_html(course_title: str, teacher: str, lectures: list[dict],
             f"<h2>{escape(lec['sub_title'])} "
             f"<small>({escape(lec['date'])})</small></h2>"
         )
-        body_parts.append(_md_to_html(lec["summary"], cid_images=cid_images))
+        body_parts.append(_md_to_html(
+            lec["summary"], cid_images=cid_images,
+            latex_renderer=_render_pdf_math if pdf else None,
+        ))
         body_parts.append("<hr>")
 
     extra_css = f"\n{_PDF_LATEX_CSS}" if pdf else ""
