@@ -23,8 +23,10 @@ When multiple course IDs are given:
 
 import argparse
 import os
+import re
 import smtplib
 import sys
+from datetime import date
 from email import encoders
 from email.mime.base import MIMEBase
 from email.mime.image import MIMEImage
@@ -190,6 +192,30 @@ def _safe_filename(title: str) -> str:
     return "".join(c if c.isalnum() or c in " _-" else "_" for c in title)
 
 
+def _lecture_order_key(lecture: dict) -> tuple:
+    """Sort by actual class date and period, including weekend make-up classes.
+
+    Platform IDs can reflect upload order rather than teaching order. Prefer
+    the date in the platform title, as the database date may be empty or stale.
+    """
+    title = str(lecture.get("sub_title") or "")
+    class_date = None
+    for value in (title, str(lecture.get("date") or "")):
+        match = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", value)
+        if match:
+            try:
+                class_date = date(*(int(part) for part in match.groups()))
+                break
+            except ValueError:
+                continue
+
+    period_match = re.search(r"第\s*(\d+)", title)
+    period = int(period_match.group(1)) if period_match else 0
+    sub_id = str(lecture.get("sub_id") or "")
+    id_key = (0, int(sub_id)) if sub_id.isdecimal() else (1, sub_id)
+    return (class_date is None, class_date or date.max, period, id_key)
+
+
 def _query_course(db: Database, course_id: str,
                   sub_ids: list[str] | None = None) -> tuple[str, str, list[dict]] | None:
     """Return ``(course_title, teacher, lectures)`` for *course_id*.
@@ -215,8 +241,7 @@ def _query_course(db: Database, course_id: str,
     rows = db.conn.execute(
         """SELECT sub_id, sub_title, date, summary
            FROM lectures
-           WHERE course_id = ? AND summary IS NOT NULL
-           ORDER BY CAST(sub_id AS INTEGER) ASC""",
+           WHERE course_id = ? AND summary IS NOT NULL""",
         (course_id,),
     ).fetchall()
     lectures = [dict(row) for row in rows]
@@ -229,6 +254,7 @@ def _query_course(db: Database, course_id: str,
         print(f"No summaries found for course {course_id} ({course_title}) – skipping.")
         return None
 
+    lectures.sort(key=_lecture_order_key)
     print(f"Found {len(lectures)} summarized lecture(s) for {course_title}.")
     return course_title, teacher, lectures
 
