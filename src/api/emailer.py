@@ -153,7 +153,8 @@ def _prefetch_latex_images(urls: list[str], dpi: int = 300) -> None:
             future.result()  # trigger any exception logging inside _fetch_latex_image
 
 
-def _md_to_html(md_text: str, cid_images: dict | None = None) -> str:
+def _md_to_html(md_text: str, cid_images: dict | None = None,
+                latex_renderer=None) -> str:
     """Convert Markdown to styled HTML, rendering LaTeX math as images.
 
     Processing order: extract LaTeX → markdown convert → restore as <img>.
@@ -165,6 +166,8 @@ def _md_to_html(md_text: str, cid_images: dict | None = None) -> str:
                     references instead of external URLs.  The dict is populated
                     with {cid_name: png_bytes} entries for the caller to attach
                     to the MIME message.
+        latex_renderer: Optional local batch renderer for PDF export. Receives
+                        (TeX, is_block) pairs and returns matching HTML strings.
     """
     latex_map: dict[str, str] = {}
     counter = 0
@@ -207,6 +210,19 @@ def _md_to_html(md_text: str, cid_images: dict | None = None) -> str:
         extensions=_MD_EXTENSIONS,
         extension_configs=_MD_EXTENSION_CONFIGS,
     )
+
+    if latex_renderer is not None:
+        formulas = []
+        for original in latex_map.values():
+            is_block = original.startswith("$$")
+            source = original[2:-2] if is_block else original[1:-1]
+            formulas.append((source, is_block))
+        rendered = latex_renderer(formulas)
+        if len(rendered) != len(formulas):
+            raise ValueError("Local formula renderer returned an incomplete result")
+        for key, image_html in zip(latex_map, rendered):
+            html = html.replace(key, image_html)
+        return html
 
     # Build URL list and pre-fetch all LaTeX images concurrently
     # Each entry: (url, latex_content, is_block)
