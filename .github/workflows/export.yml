@@ -60,6 +60,16 @@ jobs:
           sudo cp assets/MSYHL.TTC /usr/local/share/fonts/custom/
           sudo fc-cache -fv
 
+      - name: Set up Node.js for local PDF formulas
+        if: inputs.export_type == 'PDF'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install local formula renderer
+        if: inputs.export_type == 'PDF'
+        run: npm install --no-save --ignore-scripts --package-lock=false mathjax-full@3.2.2
+
       - name: Fetch database from data branch
         run: |
           mkdir -p data
